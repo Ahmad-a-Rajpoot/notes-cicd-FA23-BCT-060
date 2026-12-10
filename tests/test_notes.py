@@ -27,7 +27,7 @@ def delete_note(driver, text):
 def test_home_page_loads(driver, base_url):
     """The home page shows the title, heading and input form."""
     driver.get(base_url)
-    assert driver.title == "Notes"
+    assert driver.title == "Notes App"
     assert driver.find_element(By.TAG_NAME, "h1").text == "Notes"
     assert driver.find_element(By.ID, "note-input").is_displayed()
 
