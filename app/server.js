@@ -9,7 +9,19 @@ const pool = new Pool({
 });
 
 const app = express();
-app.use(express.urlencoded({ extended: true }));
+app.use(express.urlencoded({ extended: false }));
+
+// Reject form posts that come from another site (basic CSRF protection)
+app.use((req, res, next) => {
+  const origin = req.get('origin');
+  if (req.method === 'POST' && origin && origin !== `${req.protocol}://${req.get('host')}`) {
+    return res.status(403).send('Cross-site request rejected');
+  }
+  return next();
+});
+
+// Pass errors from async handlers to Express instead of crashing the process
+const handle = (fn) => (req, res, next) => fn(req, res).catch(next);
 
 const escapeHtml = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
@@ -33,11 +45,12 @@ app.get('/health', async (req, res) => {
     await pool.query('SELECT 1');
     res.json({ status: 'ok', database: 'connected' });
   } catch (err) {
-    res.status(500).json({ status: 'error', database: err.message });
+    console.error(err.message);
+    res.status(500).json({ status: 'error', database: 'unreachable' });
   }
 });
 
-app.get('/', async (req, res) => {
+app.get('/', handle(async (req, res) => {
   const { rows } = await pool.query('SELECT * FROM notes ORDER BY id DESC');
   const items = rows
     .map(
@@ -69,19 +82,31 @@ ${items}
 </ul>
 </body>
 </html>`);
-});
+}));
 
-app.post('/add', async (req, res) => {
-  const text = (req.body.text || '').trim();
+app.post('/add', handle(async (req, res) => {
+  const text = typeof req.body.text === 'string' ? req.body.text.trim() : '';
   if (text) {
     await pool.query('INSERT INTO notes (text) VALUES ($1)', [text]);
   }
   res.redirect('/');
-});
+}));
 
-app.post('/delete/:id', async (req, res) => {
-  await pool.query('DELETE FROM notes WHERE id = $1', [Number(req.params.id)]);
-  res.redirect('/');
+app.post('/delete/:id', handle(async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id < 1 || id > 2147483647) {
+    return res.status(400).send('Invalid note id');
+  }
+  await pool.query('DELETE FROM notes WHERE id = $1', [id]);
+  return res.redirect('/');
+}));
+
+app.use((err, req, res, next) => {
+  console.error(err.message);
+  if (res.headersSent) {
+    return next(err);
+  }
+  return res.status(500).send('Something went wrong');
 });
 
 init().then(() => app.listen(3000, () => console.log('listening on 3000')));
